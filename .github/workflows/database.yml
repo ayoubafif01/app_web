@@ -1,0 +1,35 @@
+# Applique les changements de la base de données (dossier supabase/migrations) sur Supabase.
+# Secret nécessaire : SUPABASE_DB_URL (voir README). Sans lui, colle le SQL à la main.
+name: Base de données
+
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/migrations/**"]
+  workflow_dispatch:
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Vérifier la configuration
+        id: config
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::warning::Secret SUPABASE_DB_URL absent : migrations ignorées."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ok == 'true'
+      - uses: supabase/setup-cli@v1
+        if: steps.config.outputs.ok == 'true'
+        with:
+          version: latest
+      - name: Appliquer les migrations
+        if: steps.config.outputs.ok == 'true'
+        run: supabase db push --db-url "${{ secrets.SUPABASE_DB_URL }}" --include-all

@@ -1,0 +1,35 @@
+# Le « réveil » du service : toutes les heures, demande au site de vérifier les prix
+# et d'envoyer les alertes. Secrets nécessaires : APP_URL et CRON_SECRET (voir README).
+name: Vérification des prix
+
+on:
+  schedule:
+    - cron: "7 * * * *" # chaque heure, à la minute 7
+  workflow_dispatch:
+
+jobs:
+  verifier-prix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Lancer la vérification
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::Secrets APP_URL ou CRON_SECRET absents : vérification ignorée."
+            exit 0
+          fi
+          status=$(curl --silent --show-error --max-time 320 --retry 2 --retry-delay 30 \
+            --output response.json --write-out "%{http_code}" \
+            --request POST \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            "${APP_URL%/}/api/cron/verifier-prix")
+          cat response.json
+          echo
+          echo "Réponse : $(cat response.json)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" != "200" ]; then
+            echo "::error::La vérification a échoué (HTTP $status)"
+            exit 1
+          fi

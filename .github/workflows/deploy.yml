@@ -1,0 +1,65 @@
+# Déploie sur Vercel : en production quand "main" change, en aperçu pour chaque pull request.
+# Secrets GitHub nécessaires : VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID (voir README).
+name: Déploiement Vercel
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  deployer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Les pull requests venant d'un fork n'ont pas accès aux secrets.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Vérifier la configuration
+        id: config
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::warning::Secrets Vercel absents : déploiement ignoré. Suis l'étape « Vercel » du README."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --global vercel@latest
+        if: steps.config.outputs.ok == 'true'
+
+      - name: Déployer en production
+        if: steps.config.outputs.ok == 'true' && github.event_name != 'pull_request'
+        run: |
+          vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+          vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+          vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }} > url.txt
+          echo "Site en ligne : $(cat url.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Déployer un aperçu
+        if: steps.config.outputs.ok == 'true' && github.event_name == 'pull_request'
+        run: |
+          vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
+          vercel build --token=${{ secrets.VERCEL_TOKEN }}
+          vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }} > url.txt
+          echo "Aperçu : $(cat url.txt)" >> "$GITHUB_STEP_SUMMARY"
